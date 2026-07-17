@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossbeam_channel::bounded;
@@ -26,6 +28,11 @@ pub struct FileStats {
     pub written: u64,
     pub skipped_missing_pv1: u64,
 }
+
+/// How often (at most) to print an in-progress status line while the
+/// scoring pool is chewing through a file. Also always prints once more
+/// on completion, regardless of timing, so the 100% line always shows.
+const PROGRESS_PRINT_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Runs the full pipeline over one input file and writes the surviving
 /// records to `output_path`. Spawns its own engine pool (see pool.rs) for
@@ -69,6 +76,16 @@ pub fn run_pipeline_on_file(
     stats.early_ply_dropped = pp_stats.num_early_plies;
     stats.sent_to_scorer = survivors.len() as u64;
 
+    // How many surviving positions remain per game, so we know exactly
+    // when a game's last position comes back from the pool. Built here,
+    // before `survivors` is moved into the feeder thread below.
+    let mut games_remaining: HashMap<u64, u64> = HashMap::new();
+    for item in &survivors {
+        *games_remaining.entry(item.game_id).or_insert(0) += 1;
+    }
+    let total_games_to_score = games_remaining.len() as u64;
+    let total_positions_to_score = survivors.len() as u64;
+
     // --- 2. UCI scoring pool --------------------------------------------
     let pool_config = PoolConfig {
         engine_path: cfg.engine_path.clone(),
@@ -92,8 +109,31 @@ pub fn run_pipeline_on_file(
     let pool_handle = thread::spawn(move || run_pool(pool_config, work_rx, result_tx));
 
     let mut scored: Vec<Scored> = Vec::new();
+    let mut games_done: u64 = 0;
+    let progress_start = Instant::now();
+    let mut last_print = progress_start;
+
     for result in result_rx.iter() {
+        if let Some(remaining) = games_remaining.get_mut(&result.game_id) {
+            *remaining -= 1;
+            if *remaining == 0 {
+                games_done += 1;
+                games_remaining.remove(&result.game_id);
+            }
+        }
         scored.push(result);
+
+        let is_last = scored.len() as u64 == total_positions_to_score;
+        if is_last || last_print.elapsed() >= PROGRESS_PRINT_INTERVAL {
+            print_progress(
+                scored.len() as u64,
+                total_positions_to_score,
+                games_done,
+                total_games_to_score,
+                progress_start.elapsed(),
+            );
+            last_print = Instant::now();
+        }
     }
     feeder.join().expect("feeder thread panicked");
     pool_handle.join().expect("pool thread panicked");
@@ -136,4 +176,56 @@ pub fn run_pipeline_on_file(
     write_output_file(output_path, &out_rows)?;
 
     Ok(stats)
+}
+
+/// Prints one throttled progress line while a file's positions are being
+/// scored. `positions_done` includes results that were dropped by the
+/// engine pool after exhausting retries (see pool.rs) -- it tracks
+/// "results returned", not "results kept", so it will always reach
+/// `positions_total` even if some positions failed to score.
+fn print_progress(
+    positions_done: u64,
+    positions_total: u64,
+    games_done: u64,
+    games_total: u64,
+    elapsed: Duration,
+) {
+    let elapsed_secs = elapsed.as_secs_f64().max(0.001);
+    let rate = positions_done as f64 / elapsed_secs;
+    let pct = if positions_total > 0 {
+        (positions_done as f64 / positions_total as f64) * 100.0
+    } else {
+        100.0
+    };
+
+    let is_done = positions_total > 0 && positions_done >= positions_total;
+
+    let eta = if rate > 0.0 && !is_done {
+        let remaining = positions_total - positions_done;
+        Some(Duration::from_secs_f64(remaining as f64 / rate))
+    } else {
+        None
+    };
+    let eta_str = match eta {
+        Some(d) => format!(" | ⏳ ~{} left", format_duration(d)),
+        None => String::new(),
+    };
+
+    let lead = if is_done { "✅" } else { "🎯" };
+
+    eprintln!(
+        "  {lead} {}/{} positions ({:.1}%) | ♟️  {}/{} games done | 📊 {:.1} pos/sec{}",
+        positions_done, positions_total, pct, games_done, games_total, rate, eta_str
+    );
+}
+
+fn format_duration(d: Duration) -> String {
+    let total_secs = d.as_secs();
+    if total_secs < 60 {
+        format!("{total_secs}s")
+    } else if total_secs < 3600 {
+        format!("{}m{}s", total_secs / 60, total_secs % 60)
+    } else {
+        format!("{}h{}m", total_secs / 3600, (total_secs % 3600) / 60)
+    }
 }

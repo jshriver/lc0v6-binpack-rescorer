@@ -43,6 +43,7 @@ pub struct Scored {
     pub ply: i32,
     pub wdl_cp: Option<i16>,
     pub game_result: f32,
+    #[allow(dead_code)]
     pub depth: u32,
     pub pv1: Option<PvInfo>,
     pub pv2: Option<PvInfo>,
@@ -79,7 +80,9 @@ impl Scored {
 /// Final surviving record, ready to be written back out as a binpack entry.
 #[derive(Debug, Clone)]
 pub struct OutputRow {
+    #[allow(dead_code)]
     pub id: u64,
+    #[allow(dead_code)]
     pub game_id: u64,
     pub fen: String,
     pub ply: i32,
@@ -91,5 +94,6 @@ pub struct OutputRow {
     /// get a single numeric field, matching v6's CSV shape.
     pub score: i32,
     pub game_result: f32,
+    #[allow(dead_code)]
     pub wdl_cp: Option<i16>,
 }

@@ -37,7 +37,7 @@ fn main() -> Result<()> {
         std::fs::write(&path, Config::example_json())
             .with_context(|| format!("writing example config to {:?}", path))?;
         eprintln!(
-            "wrote {:?} -- edit engine_path / input_dir / output_dir, \
+            "📝 wrote {:?} -- edit engine_path / input_dir / output_dir, \
              then run: nnue-rescore --config {:?}",
             path, path
         );
@@ -56,12 +56,12 @@ fn main() -> Result<()> {
     let files = io::list_input_files(&cfg.input_dir, &cfg.input_extension)?;
     if files.is_empty() {
         eprintln!(
-            "no *.{} files found in {:?} -- nothing to do",
+            "🤷 no *.{} files found in {:?} -- nothing to do",
             cfg.input_extension, cfg.input_dir
         );
         return Ok(());
     }
-    eprintln!("found {} file(s) to process", files.len());
+    eprintln!("🔍 found {} file(s) to process", files.len());
 
     let mut total_written = 0u64;
     let mut total_rows = 0u64;
@@ -69,7 +69,7 @@ fn main() -> Result<()> {
     for (i, input_path) in files.iter().enumerate() {
         let output_path = io::output_path_for(input_path, &cfg.output_dir, &cfg.output_suffix);
         eprintln!(
-            "[{}/{}] {:?} -> {:?}",
+            "⚙️  [{}/{}] {:?} -> {:?}",
             i + 1,
             files.len(),
             input_path,
@@ -78,7 +78,7 @@ fn main() -> Result<()> {
 
         let stats = run_pipeline_on_file(&cfg, input_path, &output_path)?;
         eprintln!(
-            "  {} rows | {} games ({} std, {} non-std) | {} early-ply dropped | \
+            "  ✅ {} rows | ♟️  {} games ({} std, {} non-std) | {} early-ply dropped | \
              {} wdl-prefiltered | {} scored | {} kept after one-good-move | \
              {} written ({} skipped: no pv1)",
             stats.rows_seen,
@@ -98,7 +98,7 @@ fn main() -> Result<()> {
     }
 
     eprintln!(
-        "done: {} file(s), {} input rows -> {} output rows in {:?}",
+        "🏁 done: {} file(s), {} input rows -> {} output rows in {:?}",
         files.len(),
         total_rows,
         total_written,
