@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossbeam_channel::bounded;
 
 use crate::config::Config;
@@ -173,7 +173,25 @@ pub fn run_pipeline_on_file(
     }
     stats.written = out_rows.len() as u64;
 
-    write_output_file(output_path, &out_rows)?;
+    // Write to a temp sibling file first, then atomically rename it into
+    // place. This is what makes resuming (see main.rs's output_path.is_file()
+    // check) safe: `output_path` only ever comes into existence at the
+    // instant the fully-written file is ready, so a run that gets killed
+    // mid-write never leaves behind a partial file that a later run would
+    // mistake for "already processed". `fs::rename` is atomic on the same
+    // filesystem on both Unix and Windows.
+    let tmp_path = {
+        let mut os = output_path.clone().into_os_string();
+        os.push(".tmp");
+        PathBuf::from(os)
+    };
+    write_output_file(&tmp_path, &out_rows)?;
+    std::fs::rename(&tmp_path, output_path).with_context(|| {
+        format!(
+            "renaming temp output {:?} to final path {:?}",
+            tmp_path, output_path
+        )
+    })?;
 
     Ok(stats)
 }

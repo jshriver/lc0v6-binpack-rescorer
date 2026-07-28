@@ -50,6 +50,10 @@ fn main() -> Result<()> {
     if !cfg.input_dir.is_dir() {
         bail!("input_dir {:?} is not a directory", cfg.input_dir);
     }
+
+    // Create output_dir (and any missing parents) if it doesn't already
+    // exist. `create_dir_all` is a no-op if it's already there, so this is
+    // always safe to call, whether this is a fresh run or a resumed one.
     std::fs::create_dir_all(&cfg.output_dir)
         .with_context(|| format!("creating output_dir {:?}", cfg.output_dir))?;
 
@@ -65,9 +69,29 @@ fn main() -> Result<()> {
 
     let mut total_written = 0u64;
     let mut total_rows = 0u64;
+    let mut total_skipped = 0u64;
 
     for (i, input_path) in files.iter().enumerate() {
         let output_path = io::output_path_for(input_path, &cfg.output_dir, &cfg.output_suffix);
+
+        // Resume support: if the output file already exists, this input was
+        // already processed by a previous run -- skip it rather than
+        // redoing (and re-spawning engines for) work we already have.
+        // pipeline.rs only ever creates this file via a write-to-temp +
+        // atomic rename, so if it's here, it's a complete, valid file, not
+        // a partial one left behind by a killed run.
+        if output_path.is_file() {
+            eprintln!(
+                "⏭️  [{}/{}] {:?} -> {:?} (already exists, skipping)",
+                i + 1,
+                files.len(),
+                input_path,
+                output_path
+            );
+            total_skipped += 1;
+            continue;
+        }
+
         eprintln!(
             "⚙️  [{}/{}] {:?} -> {:?}",
             i + 1,
@@ -98,8 +122,10 @@ fn main() -> Result<()> {
     }
 
     eprintln!(
-        "🏁 done: {} file(s), {} input rows -> {} output rows in {:?}",
-        files.len(),
+        "🏁 done: {} file(s) processed, {} skipped (already existed), \
+         {} input rows -> {} output rows in {:?}",
+        files.len() - total_skipped as usize,
+        total_skipped,
         total_rows,
         total_written,
         cfg.output_dir
